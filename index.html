@@ -8,7 +8,7 @@
 :root{color-scheme:light dark;--bg:#eef3f1;--fg:#14302b;--card:#fff;--line:#b9ccc6;--acc:#0b7a68}
 @media(prefers-color-scheme:dark){:root{--bg:#10201d;--fg:#e3f0ec;--card:#182d29;--line:#35524b;--acc:#4fd1b8}}
 body{font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:34rem;margin:auto;padding:1rem}
-input,button{font:inherit;padding:.6rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);width:100%;box-sizing:border-box;margin:.25rem 0}
+select,input,button{font:inherit;padding:.6rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);width:100%;box-sizing:border-box;margin:.25rem 0}
 button{background:var(--acc);color:var(--bg);font-weight:600}
 code{display:block;word-break:break-all;font-size:.8rem}
 details{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.5rem .75rem;margin:.4rem 0}
@@ -18,6 +18,24 @@ summary{cursor:pointer;font-weight:600}
 </head>
 <body>
 <h1>Koin Ringan</h1>
+<p><a href="#">Node &amp; dompet</a> | <a href="#pasar">Pasar &amp; chart</a></p>
+<div id="hPasar" hidden>
+<h2>Pasar</h2>
+<select id="psimbol" aria-label="Token"></select>
+<p id="pinfo"></p>
+<button id="listob" hidden>Listing order book (fee 2000 KR)</button>
+<select id="pdex" aria-label="Jenis DEX"><option value="">Semua DEX</option><option>AMM</option><option>Order book</option></select>
+<div id="chart"></div>
+<h2>Order book</h2>
+<input id="pjml" type="number" min="1" placeholder="Jumlah token" aria-label="Jumlah token">
+<input id="pharga" type="number" min="0.0001" step="0.0001" placeholder="Harga KR per token" aria-label="Harga">
+<button id="obBeli">Pasang order beli</button>
+<button id="obJual">Pasang order jual</button>
+<div id="buku"></div>
+<h2>Riwayat trading</h2>
+<div id="riwayat" style="max-height:20rem;overflow:auto;font-size:.85rem"></div>
+</div>
+<div id="hNode">
 <p class="saldo" id="saldo">0</p>
 <p>Alamat saya</p><code id="alamat"></code>
 <button id="genesis" hidden>Buat blok genesis (jadi admin)</button>
@@ -66,9 +84,10 @@ summary{cursor:pointer;font-weight:600}
 <p id="hasil"></p>
 <div id="daftar"></div>
 
+</div>
 <script type="module">
 import {joinRoom} from "./trystero.js";
-const ADMIN = "cda23fe71a4f0f736164c3043fc6f0501a1f76f06b3eb855a74ab6cbba0bf95f";              // isi alamat admin sebelum dipublikasikan
+const ADMIN = "23c2712030470157a0782b89cecd59d43e79473f22f2e50057f037a9a252878d";              // isi alamat admin sebelum dipublikasikan
 const SLOT = 5000, MODAL = 1000000, HADIAH = 1, FINAL = 10;
 const MAKS = 21000000, FEE_MIN = 1, BIAYA_TOKEN = 1000, BIAYA_LIST = 2000; // suplai maksimal dan fee minimum
 const GENESIS = {hash: "0".repeat(64), time: 0};
@@ -82,7 +101,7 @@ const sha = async s => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)))
 // tx = {ins, outs, height?} atau {ins:[], outs:[], admin:{op, addr, seq, genesis}, sig}
 const isiTx = t => JSON.stringify([t.ins.map(i => i.id), t.outs.map(o => [o.to, o.amt]), t.height ?? null,
   t.admin ? [t.admin.op, t.admin.addr, t.admin.seq, t.admin.genesis] : null,
-  t.op ? ["jenis", "simbol", "ke", "jumlah", "min", "kr", "token"].map(k => t.op[k] ?? null) : null]);
+  t.op ? ["jenis", "simbol", "ke", "jumlah", "min", "kr", "token", "sisi", "harga", "order"].map(k => t.op[k] ?? null) : null]);
 const txid = t => sha(isiTx(t));
 const hashBlok = async b => sha(JSON.stringify([b.height, b.prev,
   await sha(JSON.stringify(await Promise.all(b.txs.map(txid)))), b.time, b.producer]));
@@ -123,6 +142,13 @@ function jalankanOp(op, pemilik, id, s) {
     s.pool.set(simbol, {kr: op.kr, token: op.token});
     return {biaya: BIAYA_LIST, masukPool: op.kr};
   }
+  if (jenis === "listob") {
+    if (s.ob.has(simbol) || token.pembuat !== pemilik) throw Error("hanya pembuat token, satu kali");
+    s.ob.add(simbol);
+    return {biaya: BIAYA_LIST, masukPool: 0};
+  }
+  if (jenis === "order") return pasangOrder(op, pemilik, id, s);
+  if (jenis === "batal") return batalOrder(op, pemilik, id, s);
   if (!bulat(jumlah)) throw Error("jumlah tidak sah");
   if (jenis === "kirim") {
     if (!/^[0-9a-f]{64}$/.test(op.ke)) throw Error("alamat tujuan tidak sah");
@@ -138,6 +164,7 @@ function jalankanOp(op, pemilik, id, s) {
                     : {kr: pool.kr - dapat, token: pool.token + jumlah};
   if (!bulat(baru.kr) || !bulat(baru.token)) throw Error("pool di luar batas");
   s.pool.set(simbol, baru);
+  s.trades.push({simbol, dex: "AMM", sisi: jenis, jumlah: beli ? dapat : jumlah, kr: beli ? jumlah : dapat, waktu: s.waktu});
   geserToken(s, simbol, pemilik, beli ? dapat : -jumlah);
   if (!beli) tambahKoin(s, id + ":swap", {to: pemilik, amt: dapat});
   return {biaya: FEE_MIN, masukPool: beli ? jumlah : 0};
@@ -198,10 +225,126 @@ function pasar() {
   }));
 }
 
+// ---------- DEX order book ----------
+const S = 10000; // harga disimpan sebagai KR per token x 10.000 (4 desimal)
+const nilaiBeli = (q, h) => Number((BigInt(q) * BigInt(h) + BigInt(S - 1)) / BigInt(S)); // bulat ke atas
+const nilaiIsi = (q, h) => Number(BigInt(q) * BigInt(h) / BigInt(S));                    // bulat ke bawah
+
+function pasangOrder(op, pemilik, id, s) {
+  const {simbol, sisi, jumlah, harga} = op;
+  if (!s.ob.has(simbol) || (sisi !== "beli" && sisi !== "jual") || !bulat(jumlah) || !bulat(harga))
+    throw Error("order tidak sah atau token belum listing di order book");
+  const beli = sisi === "beli";
+  if (!bulat(nilaiBeli(jumlah, harga))) throw Error("nilai order di luar batas");
+  const saya = {id, simbol, sisi, pemilik, harga, sisa: jumlah, escrow: beli ? nilaiBeli(jumlah, harga) : 0};
+  const masukPool = saya.escrow;
+  if (!beli) geserToken(s, simbol, pemilik, -jumlah);
+  let n = 0;
+  const bayarKR = (to, amt) => { if (amt > 0) tambahKoin(s, id + ":m" + n++, {to, amt}); };
+  // kembalikan kelebihan escrow order beli
+  const rapikan = o => {
+    if (o.sisi !== "beli") return;
+    const simpan = nilaiBeli(o.sisa, o.harga);
+    bayarKR(o.pemilik, o.escrow - simpan);
+    o.escrow = simpan;
+  };
+  // prioritas: harga terbaik, lalu yang lebih dulu (sort stabil)
+  const lawan = [...s.order.values()]
+    .filter(o => o.simbol === simbol && o.sisi !== sisi && o.pemilik !== pemilik &&
+      (beli ? o.harga <= harga : o.harga >= harga))
+    .sort((a, b) => beli ? a.harga - b.harga : b.harga - a.harga);
+  for (const asli of lawan) {
+    if (!saya.sisa) break;
+    const maker = {...asli}, q = Math.min(saya.sisa, maker.sisa), kr = nilaiIsi(q, maker.harga);
+    if (!kr) continue;
+    const [pembeli, penjual] = beli ? [saya, maker] : [maker, saya];
+    pembeli.escrow -= kr;
+    geserToken(s, simbol, pembeli.pemilik, q);
+    bayarKR(penjual.pemilik, kr);
+    saya.sisa -= q; maker.sisa -= q;
+    rapikan(maker);
+    maker.sisa ? s.order.set(maker.id, maker) : s.order.delete(maker.id);
+    s.trades.push({simbol, dex: "Order book", sisi, jumlah: q, kr, waktu: s.waktu});
+  }
+  rapikan(saya);
+  if (saya.sisa) s.order.set(id, saya);
+  return {biaya: FEE_MIN, masukPool};
+}
+
+function batalOrder(op, pemilik, id, s) {
+  const o = s.order.get(op.order);
+  if (!o || o.pemilik !== pemilik || o.simbol !== op.simbol) throw Error("order tidak ditemukan atau bukan milik Anda");
+  s.order.delete(o.id);
+  if (o.sisi === "jual") geserToken(s, o.simbol, pemilik, o.sisa);
+  else if (o.escrow) tambahKoin(s, id + ":batal", {to: pemilik, amt: o.escrow});
+  return {biaya: FEE_MIN, masukPool: 0};
+}
+
+// ---------- Halaman pasar ----------
+async function aksiPasar(jenis, idOrder) {
+  const simbol = $("psimbol").value;
+  if (!simbol) throw Error("pilih token dulu");
+  if (jenis === "listob") return bayar([], {jenis, simbol}, BIAYA_LIST);
+  if (jenis === "batal") return bayar([], {jenis, simbol, order: idOrder}, FEE_MIN);
+  const jumlah = Number($("pjml").value), harga = Math.round(Number($("pharga").value) * S);
+  if (!bulat(jumlah) || !bulat(harga)) throw Error("isi jumlah (bulat) dan harga (minimal 0,0001)");
+  const op = {jenis: "order", simbol, sisi: jenis, jumlah, harga};
+  await bayar([], op, FEE_MIN, jenis === "beli" ? nilaiBeli(jumlah, harga) : 0);
+}
+
+const baris = (teks, klik) => Object.assign(document.createElement("div"), {textContent: teks, onclick: klik || null});
+const fmt = h => h.toLocaleString("id-ID", {maximumFractionDigits: 4});
+
+function halamanPasar() {
+  const pilih = $("psimbol"), lama = pilih.value, daftar = [...status.token.keys()];
+  pilih.replaceChildren(...daftar.map(x => Object.assign(document.createElement("option"), {value: x, textContent: x})));
+  const simbol = pilih.value = daftar.includes(lama) ? lama : daftar[0] || "";
+  $("listob").hidden = !simbol || status.ob.has(simbol) || status.token.get(simbol).pembuat !== alamat;
+  $("pinfo").textContent = !simbol ? "Belum ada token." :
+    `Saldo Anda: ${saldoToken(status, simbol, alamat)} ${simbol}. ` +
+    (status.ob.has(simbol) ? "Order book aktif." : "Belum listing di order book.");
+
+  const order = [...status.order.values()].filter(o => o.simbol === simbol);
+  const sisi = x => order.filter(o => o.sisi === x).sort((a, b) => x === "beli" ? b.harga - a.harga : a.harga - b.harga);
+  const tulis = o => baris(`${o.sisi.toUpperCase()} ${o.sisa} @ ${fmt(o.harga / S)}` +
+    (o.pemilik === alamat ? " (milik Anda, ketuk untuk batal)" : ""),
+    o.pemilik === alamat ? () => antre(() => aksiPasar("batal", o.id)) : () => $("pharga").value = o.harga / S);
+  $("buku").replaceChildren(baris("Penawaran jual (termurah di atas)"), ...sisi("jual").slice(0, 20).map(tulis),
+    baris("Penawaran beli (tertinggi di atas)"), ...sisi("beli").slice(0, 20).map(tulis));
+
+  const dex = $("pdex").value;
+  const t = status.trades.filter(x => x.simbol === simbol && (!dex || x.dex === dex));
+  $("riwayat").replaceChildren(...t.slice(-100).reverse().map(x => baris(
+    `${new Date(x.waktu).toLocaleString("id-ID")} | ${x.dex} | ${x.sisi.toUpperCase()} ${x.jumlah} @ ${fmt(x.kr / x.jumlah)} = ${x.kr} KR`)));
+  gambar(t.slice(-100));
+}
+
+// garis = harga tiap transaksi, batang = volume token
+function gambar(t) {
+  if (!t.length) return $("chart").textContent = "Belum ada transaksi.";
+  const harga = t.map(x => x.kr / x.jumlah), min = Math.min(...harga), max = Math.max(...harga);
+  const vmax = Math.max(...t.map(x => x.jumlah));
+  const X = i => 10 + (t.length === 1 ? 150 : i * 300 / (t.length - 1));
+  const Y = h => max === min ? 70 : 120 - (h - min) / (max - min) * 100;
+  $("chart").innerHTML = `<svg viewBox="0 0 320 180" width="100%" role="img" aria-label="Chart harga dan volume">
+    <polyline fill="none" stroke="var(--acc)" stroke-width="2" points="${harga.map((h, i) => X(i) + "," + Y(h)).join(" ")}"/>
+    ${t.map((x, i) => `<circle cx="${X(i)}" cy="${Y(harga[i])}" r="2.5" fill="var(--acc)"/>
+      <rect x="${X(i) - 1}" y="${175 - x.jumlah / vmax * 40}" width="2" height="${x.jumlah / vmax * 40}" fill="var(--line)"/>`).join("")}
+    <text x="4" y="12" fill="currentColor" font-size="10">Tertinggi ${fmt(max)}</text>
+    <text x="4" y="132" fill="currentColor" font-size="10">Terendah ${fmt(min)}</text></svg>`;
+}
+
+function gantiHalaman() {
+  const pasarAktif = location.hash === "#pasar";
+  $("hPasar").hidden = !pasarAktif;
+  $("hNode").hidden = pasarAktif;
+}
+
 // ---------- Aturan konsensus ----------
-const kosong = () => ({utxo: new Map(), validator: new Set(), admin: null, seq: 0, genesis: null, suplai: 0, token: new Map(), tok: new Map(), pool: new Map(), semua: new Map()});
+const kosong = () => ({utxo: new Map(), validator: new Set(), admin: null, seq: 0, genesis: null, suplai: 0, token: new Map(), tok: new Map(), pool: new Map(), semua: new Map(), ob: new Set(), order: new Map(), trades: [], waktu: 0});
 const salin = s => ({...s, utxo: new Map(s.utxo), validator: new Set(s.validator),
-  token: new Map(s.token), tok: new Map(s.tok), pool: new Map(s.pool), semua: new Map(s.semua)});
+  token: new Map(s.token), tok: new Map(s.tok), pool: new Map(s.pool), semua: new Map(s.semua),
+  ob: new Set(s.ob), order: new Map(s.order), trades: [...s.trades]});
 const saldoDari = (s, a) => [...s.utxo.values()].reduce((n, k) => k.to === a ? n + k.amt : n, 0);
 
 function cekOutput(t) {
@@ -258,6 +401,7 @@ async function terapkanBlok(b, sebelum, s) {
   if (b.hash !== await hashBlok(b)) throw Error("hash salah");
   await cekTtd(b.producer, b.sig, b.hash);
   const [coinbase, ...lain] = b.txs;
+  s.waktu = b.time;
   let biaya = 0;
   if (tinggi === 1) {
     if (lain.length || (ADMIN && b.producer !== ADMIN)) throw Error("genesis tidak sah");
@@ -287,7 +431,7 @@ let ruang, aksi;
 const jaringan = {postMessage: (p, target) =>
   aksi?.send(p, target ? {target} : undefined)?.catch(() => {})};
 function sambung() {
-  ruang = joinRoom({appId: "koin-ringan-pos-v3"}, "testnet-" + (ADMIN || "terbuka"));
+  ruang = joinRoom({appId: "koin-ringan-pos-v4"}, "testnet-" + (ADMIN || "terbuka"));
   aksi = ruang.makeAction("data");
   aksi.onMessage(data => jaringan.onmessage({data}));
   ruang.onPeerJoin(({peerId}) => { // beri peserta baru salinan rantai
@@ -316,15 +460,15 @@ async function muatDompet() {
 
 async function gantiRantai(baru) {
   if (!Array.isArray(baru) || baru.length <= chain.length) return;
-  const pin = localStorage.getItem("genesis-pos-v3");
+  const pin = localStorage.getItem("genesis-pos-v4");
   if (pin && baru[0].hash !== pin) throw Error("genesis berbeda");
   let sama = 0;
   while (sama < chain.length && chain[sama].hash === baru[sama].hash) sama++;
   if (chain.length - sama > FINAL) throw Error("mencoba mengubah blok yang sudah final");
   status = await validasiRantai(baru);
   chain = baru;
-  localStorage.setItem("genesis-pos-v3", chain[0].hash);
-  localStorage.setItem("chain-pos-v3", JSON.stringify(chain));
+  localStorage.setItem("genesis-pos-v4", chain[0].hash);
+  localStorage.setItem("chain-pos-v4", JSON.stringify(chain));
   const sisa = [];
   let coba = salin(status);
   for (const t of mempool) {
@@ -396,6 +540,7 @@ function tampil() {
     (status.validator.has(alamat) ? "Anda validator" : "Anda bukan validator");
   holder();
   pasar();
+  halamanPasar();
   jelajah();
 }
 
@@ -470,7 +615,7 @@ async function jelajah() {
         if (k.to === q) cocok = true;
       }
       if (t.op) {
-        baris.push(["Token: " + t.op.jenis, t.op.simbol + " " + (t.op.jumlah ?? t.op.token) + (t.op.ke ? " ke " + t.op.ke : "")]);
+        baris.push(["Token: " + t.op.jenis, t.op.simbol + " " + (t.op.jumlah ?? t.op.token ?? "") + (t.op.ke ? " ke " + t.op.ke : "")]);
         if (t.op.simbol === q.toUpperCase() || t.op.ke === q) cocok = true;
       }
       t.outs.forEach((o, n) => {
@@ -506,12 +651,18 @@ $("kirim").onclick = () => antre(kirim);
 for (const j of ["buat", "list", "beli", "jual"]) $(j).onclick = () => antre(() => aksiToken(j));
 $("kirimToken").onclick = () => antre(() => aksiToken("kirim"));
 $("cari").oninput = jelajah;
+$("listob").onclick = () => antre(() => aksiPasar("listob"));
+$("obBeli").onclick = () => antre(() => aksiPasar("beli"));
+$("obJual").onclick = () => antre(() => aksiPasar("jual"));
+$("psimbol").onchange = $("pdex").onchange = halamanPasar;
+onhashchange = gantiHalaman;
+gantiHalaman();
 $("ekspor").onclick = ekspor;
 $("impor").onclick = () => antre(impor);
 
 antre(async () => {
   await muatDompet();
-  await gantiRantai(JSON.parse(localStorage.getItem("chain-pos-v3") || "[]"));
+  await gantiRantai(JSON.parse(localStorage.getItem("chain-pos-v4") || "[]"));
   tampil();
   sambung();
   setInterval(() => antre(giliranSaya), 1000);
