@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Koin Ringan (testnet)</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef3f1;--fg:#14302b;--card:#fff;--line:#b9ccc6;--acc:#0b7a68}
+@media(prefers-color-scheme:dark){:root{--bg:#10201d;--fg:#e3f0ec;--card:#182d29;--line:#35524b;--acc:#4fd1b8}}
+body{font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:34rem;margin:auto;padding:1rem}
+input,button{font:inherit;padding:.6rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);width:100%;box-sizing:border-box;margin:.25rem 0}
+button{background:var(--acc);color:var(--bg);font-weight:600}
+code{display:block;word-break:break-all;font-size:.8rem}
+details{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.5rem .75rem;margin:.4rem 0}
+summary{cursor:pointer;font-weight:600}
+.saldo{font-size:2.5rem;font-weight:700;margin:0}
+</style>
+</head>
+<body>
+<h1>Koin Ringan</h1>
+<p class="saldo" id="saldo">0</p>
+<p>Alamat saya</p><code id="alamat"></code>
+<button id="genesis" hidden>Buat blok genesis (jadi admin)</button>
+<h2>Validator</h2>
+<code id="validator" style="white-space:pre-wrap"></code>
+<div id="panelAdmin" hidden>
+<input id="alamatValidator" placeholder="Alamat validator" aria-label="Alamat validator">
+<button id="tambah">Tambah validator</button>
+<button id="hapus">Hapus validator</button>
+</div>
+<details>
+<summary>Cadangkan atau pulihkan dompet</summary>
+<p>Siapa pun yang memegang kunci privat bisa mengambil koin Anda.</p>
+<button id="ekspor">Tampilkan kunci privat</button>
+<input id="kunciKeluar" readonly hidden aria-label="Kunci privat saya">
+<input id="kunciMasuk" type="password" placeholder="Tempel kunci privat" autocomplete="off">
+<button id="impor">Impor kunci</button>
+</details>
+
+<h2>Kirim koin</h2>
+<input id="tujuan" placeholder="Alamat tujuan">
+<input id="jumlah" type="number" min="1" placeholder="Jumlah">
+<button id="kirim">Kirim</button>
+<p id="status" role="status"></p>
+<p id="info"></p>
+
+<h2>Block explorer</h2>
+<input id="cari" placeholder="Cari nomor blok, hash, ID transaksi, atau alamat">
+<p id="hasil"></p>
+<div id="daftar"></div>
+
+<script type="module">
+import {joinRoom} from "./trystero.js";
+const ADMIN = "";              // isi alamat admin sebelum dipublikasikan
+const SLOT = 5000, MODAL = 1000000, HADIAH = 1, FINAL = 10;
+const GENESIS = {hash: "0".repeat(64), time: 0};
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder();
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+const bytes = h => new Uint8Array((h.match(/../g) || []).map(x => parseInt(x, 16)));
+const sha = async s => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
+
+// ---------- Format data ----------
+// tx = {ins, outs, height?} atau {ins:[], outs:[], admin:{op, addr, seq, genesis}, sig}
+const isiTx = t => JSON.stringify([t.ins.map(i => i.id), t.outs.map(o => [o.to, o.amt]), t.height ?? null,
+  t.admin ? [t.admin.op, t.admin.addr, t.admin.seq, t.admin.genesis] : null]);
+const txid = t => sha(isiTx(t));
+const hashBlok = async b => sha(JSON.stringify([b.height, b.prev,
+  await sha(JSON.stringify(await Promise.all(b.txs.map(txid)))), b.time, b.producer]));
+
+async function cekTtd(pub, sig, pesan) {
+  const k = await crypto.subtle.importKey("raw", bytes(pub), "Ed25519", false, ["verify"]);
+  if (!await crypto.subtle.verify("Ed25519", k, bytes(sig), enc.encode(pesan))) throw Error("tanda tangan salah");
+}
+const tandaTangan = async pesan => hex(await crypto.subtle.sign("Ed25519", kunci, enc.encode(pesan)));
+
+// ---------- Aturan konsensus ----------
+const kosong = () => ({utxo: new Map(), validator: new Set(), admin: null, seq: 0, genesis: null});
+const salin = s => ({...s, utxo: new Map(s.utxo), validator: new Set(s.validator)});
+const saldoDari = (s, a) => [...s.utxo.values()].reduce((n, k) => k.to === a ? n + k.amt : n, 0);
+
+function cekOutput(t) {
+  return t.outs.reduce((s, o) => {
+    if (!/^[0-9a-f]{64}$/.test(o.to) || !Number.isSafeInteger(o.amt) || o.amt <= 0) throw Error("output tidak sah");
+    return s + o.amt;
+  }, 0);
+}
+
+async function terapkanTx(t, s) {
+  const id = await txid(t);
+  if (t.admin) {
+    const {op, addr, seq, genesis} = t.admin;
+    if (t.ins.length || t.outs.length || seq !== s.seq || genesis !== s.genesis || !/^[0-9a-f]{64}$/.test(addr))
+      throw Error("perintah admin tidak sah");
+    await cekTtd(s.admin, t.sig, id);
+    if (op === "tambah" && !s.validator.has(addr)) s.validator.add(addr);
+    else if (op === "hapus" && s.validator.has(addr) && s.validator.size > 1) s.validator.delete(addr);
+    else throw Error("validator sudah ada, tidak ada, atau tinggal satu");
+    s.seq++;
+    return 0;
+  }
+  if (!t.ins.length || !t.outs.length) throw Error("transaksi kosong");
+  let masuk = 0;
+  for (const i of t.ins) {
+    const koin = s.utxo.get(i.id);
+    if (!koin) throw Error("koin tidak ada atau sudah dipakai");
+    await cekTtd(koin.to, i.sig, id);
+    masuk += koin.amt;
+    s.utxo.delete(i.id);
+  }
+  const keluar = cekOutput(t);
+  if (keluar > masuk) throw Error("saldo kurang");
+  t.outs.forEach((o, n) => s.utxo.set(id + ":" + n, o));
+  return masuk - keluar;
+}
+
+// pemilihan pembuat blok: acak deterministik, berbobot saldo
+async function pemilih(s, prev, slot) {
+  const daftar = [...s.validator].sort().map(a => [a, 1 + saldoDari(s, a)]);
+  let r = BigInt("0x" + await sha(prev + ":" + slot)) % BigInt(daftar.reduce((n, d) => n + d[1], 0));
+  for (const [a, bobot] of daftar) if ((r -= BigInt(bobot)) < 0n) return a;
+}
+
+async function terapkanBlok(b, sebelum, s) {
+  const tinggi = (sebelum.height ?? 0) + 1, slot = Math.floor(b.time / SLOT);
+  if (b.height !== tinggi || b.prev !== sebelum.hash) throw Error("blok tidak tersambung");
+  if (!Number.isSafeInteger(b.time) || slot <= Math.floor(sebelum.time / SLOT) || b.time > Date.now() + 2000)
+    throw Error("waktu tidak sah");
+  if (b.hash !== await hashBlok(b)) throw Error("hash salah");
+  await cekTtd(b.producer, b.sig, b.hash);
+  const [coinbase, ...lain] = b.txs;
+  let biaya = 0;
+  if (tinggi === 1) {
+    if (lain.length || (ADMIN && b.producer !== ADMIN)) throw Error("genesis tidak sah");
+    s.admin = b.producer; s.genesis = b.hash; s.validator.add(b.producer);
+  } else {
+    if (b.producer !== await pemilih(s, b.prev, slot)) throw Error("bukan giliran validator ini");
+    for (const t of lain) biaya += await terapkanTx(t, s);
+  }
+  if (coinbase.admin || coinbase.ins.length || coinbase.height !== tinggi ||
+      cekOutput(coinbase) > (tinggi === 1 ? MODAL : HADIAH + biaya)) throw Error("hadiah tidak sah");
+  const id = await txid(coinbase);
+  coinbase.outs.forEach((o, n) => s.utxo.set(id + ":" + n, o));
+}
+
+async function validasiRantai(c) {
+  const s = kosong();
+  let sebelum = GENESIS;
+  for (const b of c) { await terapkanBlok(b, sebelum, s); sebelum = b; }
+  return s;
+}
+
+// ---------- Node ----------
+let chain = [], status = kosong(), mempool = [], kunci, alamat, soket;
+// P2P lewat WebRTC; Trystero mempertemukan peserta lewat relay Nostr publik
+let ruang, aksi;
+const jaringan = {postMessage: (p, target) =>
+  aksi?.send(p, target ? {target} : undefined)?.catch(() => {})};
+function sambung() {
+  ruang = joinRoom({appId: "koin-ringan-pos-v1"}, "testnet-" + (ADMIN || "terbuka"));
+  aksi = ruang.makeAction("data");
+  aksi.onMessage(data => jaringan.onmessage({data}));
+  ruang.onPeerJoin(({peerId}) => { // beri peserta baru salinan rantai
+    jaringan.postMessage({chain}, peerId);
+    if (mempool.length) jaringan.postMessage({txs: mempool}, peerId);
+    tampil();
+  });
+  ruang.onPeerLeave(() => tampil());
+}
+let antrean = Promise.resolve();
+const antre = fn => (antrean = antrean.then(fn).catch(e => $("status").textContent = "Ditolak: " + e.message));
+
+async function muatDompet() {
+  const simpan = sessionStorage.getItem("kunci");
+  if (simpan) {
+    const [priv, pub] = JSON.parse(simpan);
+    kunci = await crypto.subtle.importKey("pkcs8", bytes(priv), "Ed25519", false, ["sign"]);
+    alamat = pub;
+  } else {
+    const k = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+    kunci = k.privateKey;
+    alamat = hex(await crypto.subtle.exportKey("raw", k.publicKey));
+    sessionStorage.setItem("kunci", JSON.stringify([hex(await crypto.subtle.exportKey("pkcs8", kunci)), alamat]));
+  }
+}
+
+async function gantiRantai(baru) {
+  if (!Array.isArray(baru) || baru.length <= chain.length) return;
+  const pin = localStorage.getItem("genesis-pos");
+  if (pin && baru[0].hash !== pin) throw Error("genesis berbeda");
+  let sama = 0;
+  while (sama < chain.length && chain[sama].hash === baru[sama].hash) sama++;
+  if (chain.length - sama > FINAL) throw Error("mencoba mengubah blok yang sudah final");
+  status = await validasiRantai(baru);
+  chain = baru;
+  localStorage.setItem("genesis-pos", chain[0].hash);
+  localStorage.setItem("chain-pos", JSON.stringify(chain));
+  const sisa = [], coba = salin(status);
+  for (const t of mempool) try { await terapkanTx(t, coba); sisa.push(t); } catch {}
+  mempool = sisa;
+  tampil();
+}
+
+async function statusMenunggu() {
+  const coba = salin(status);
+  for (const t of mempool) await terapkanTx(t, coba);
+  return coba;
+}
+
+async function terimaTx(t) {
+  const teks = JSON.stringify(t);
+  if (mempool.some(x => JSON.stringify(x) === teks)) return;
+  await terapkanTx(t, await statusMenunggu());
+  mempool.push(t);
+  tampil();
+}
+
+async function buatBlok(waktu, txs) {
+  const sebelum = chain.at(-1) || GENESIS;
+  const b = {height: chain.length + 1, prev: sebelum.hash, time: waktu, producer: alamat, txs};
+  b.hash = await hashBlok(b);
+  b.sig = await tandaTangan(b.hash);
+  await gantiRantai([...chain, b]);
+  jaringan.postMessage({chain});
+}
+
+async function buatGenesis() {
+  if (chain.length) throw Error("genesis sudah ada");
+  await buatBlok(Date.now(), [{ins: [], outs: [{to: alamat, amt: MODAL}], height: 1}]);
+}
+
+// validator membuat blok otomatis bila gilirannya dan ada transaksi menunggu
+async function giliranSaya() {
+  if (mempool.length) jaringan.postMessage({txs: mempool});
+  const waktu = Date.now(), slot = Math.floor(waktu / SLOT);
+  if (!chain.length || !mempool.length || slot <= Math.floor(chain.at(-1).time / SLOT)) return;
+  if (await pemilih(status, chain.at(-1).hash, slot) !== alamat) return;
+  const coba = salin(status), pilih = mempool.slice(0, 100);
+  let biaya = 0;
+  for (const t of pilih) biaya += await terapkanTx(t, coba);
+  await buatBlok(waktu, [{ins: [], outs: [{to: alamat, amt: HADIAH + biaya}], height: chain.length + 1}, ...pilih]);
+}
+
+async function kirim() {
+  const tujuan = $("tujuan").value.trim().toLowerCase(), jumlah = Number($("jumlah").value);
+  const terpakai = new Set(mempool.flatMap(t => t.ins.map(i => i.id)));
+  const ins = []; let total = 0;
+  for (const [id, k] of status.utxo) {
+    if (total >= jumlah) break;
+    if (k.to === alamat && !terpakai.has(id)) { ins.push({id}); total += k.amt; }
+  }
+  if (total < jumlah) throw Error("saldo tersedia tidak cukup");
+  const t = {ins, outs: [{to: tujuan, amt: jumlah}]};
+  if (total > jumlah) t.outs.push({to: alamat, amt: total - jumlah});
+  const id = await txid(t);
+  for (const i of t.ins) i.sig = await tandaTangan(id);
+  await terimaTx(t);
+  jaringan.postMessage({tx: t});
+  $("status").textContent = "Terkirim, menunggu validator.";
+}
+
+async function aturValidator(op) {
+  const coba = await statusMenunggu();
+  const t = {ins: [], outs: [], admin: {op, addr: $("alamatValidator").value.trim().toLowerCase(),
+    seq: coba.seq, genesis: coba.genesis}};
+  t.sig = await tandaTangan(await txid(t));
+  await terimaTx(t);
+  jaringan.postMessage({tx: t});
+  $("status").textContent = "Perintah dikirim, menunggu masuk blok.";
+}
+
+function tampil() {
+  $("saldo").textContent = saldoDari(status, alamat) + " KR";
+  $("alamat").textContent = alamat;
+  $("genesis").hidden = chain.length > 0;
+  $("panelAdmin").hidden = status.admin !== alamat;
+  $("validator").textContent = [...status.validator].join("\n");
+  $("info").textContent = `Peserta lain: ${ruang ? Object.keys(ruang.getPeers()).length : 0}, blok: ${chain.length}, menunggu: ${mempool.length}, ` +
+    (status.validator.has(alamat) ? "Anda validator" : "Anda bukan validator");
+  jelajah();
+}
+
+// ---------- Ekspor / impor kunci ----------
+function ekspor() {
+  const f = $("kunciKeluar");
+  f.hidden = !f.hidden;
+  f.value = f.hidden ? "" : JSON.parse(sessionStorage.getItem("kunci"))[0];
+  $("ekspor").textContent = f.hidden ? "Tampilkan kunci privat" : "Sembunyikan kunci privat";
+  if (!f.hidden) f.select();
+}
+
+async function impor() {
+  const priv = $("kunciMasuk").value.trim().toLowerCase();
+  let baru, pub;
+  try {
+    if (!/^[0-9a-f]{96}$/.test(priv)) throw 0;
+    baru = await crypto.subtle.importKey("pkcs8", bytes(priv), "Ed25519", true, ["sign"]);
+    const {x} = await crypto.subtle.exportKey("jwk", baru); // kunci publik (base64url)
+    pub = hex(Uint8Array.from(atob(x.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)));
+  } catch { throw Error("kunci privat tidak sah"); }
+  sessionStorage.setItem("kunci", JSON.stringify([priv, pub]));
+  kunci = baru; alamat = pub;
+  $("kunciMasuk").value = "";
+  $("kunciKeluar").hidden = false; ekspor(); // tutup tampilan kunci lama
+  tampil();
+  $("status").textContent = "Dompet dipulihkan.";
+}
+
+// ---------- Block explorer ----------
+const terbuka = new Set();
+let giliran = 0;
+const el = (tag, teks) => Object.assign(document.createElement(tag), {textContent: teks});
+
+async function jelajah() {
+  const ini = ++giliran, q = $("cari").value.trim().toLowerCase(), rantai = chain;
+  const koin = new Map(), saldo = new Map(), kartu = [];
+  const ubah = (a, n) => saldo.set(a, (saldo.get(a) || 0) + n);
+  for (const b of rantai) {
+    let cocok = !q || String(b.height) === q || b.hash === q;
+    const baris = [["Hash", b.hash], ["Hash sebelumnya", b.prev], ["Pembuat blok", b.producer]];
+    for (const t of b.txs) {
+      const id = await txid(t);
+      baris.push(["Transaksi", id]);
+      if (id === q) cocok = true;
+      if (t.admin) {
+        baris.push(["Perintah admin: " + t.admin.op + " validator", t.admin.addr]);
+        if (t.admin.addr === q) cocok = true;
+      } else if (!t.ins.length) baris.push(["Dari", "hadiah blok"]);
+      for (const i of t.ins) {
+        const k = koin.get(i.id);
+        ubah(k.to, -k.amt);
+        baris.push(["Dari", k.to + " (" + k.amt + " KR)"]);
+        if (k.to === q) cocok = true;
+      }
+      t.outs.forEach((o, n) => {
+        koin.set(id + ":" + n, o);
+        ubah(o.to, o.amt);
+        baris.push(["Ke", o.to + " (" + o.amt + " KR)"]);
+        if (o.to === q) cocok = true;
+      });
+    }
+    if (!cocok) continue;
+    const d = el("details", ""), h = b.height;
+    d.open = terbuka.has(h);
+    d.ontoggle = () => d.open ? terbuka.add(h) : terbuka.delete(h);
+    d.append(el("summary", `Blok ${h}, ${b.txs.length} transaksi, ${new Date(b.time).toLocaleTimeString("id-ID")}`));
+    for (const [label, isi] of baris) d.append(el("div", label), el("code", String(isi)));
+    kartu.unshift(d); // terbaru di atas
+  }
+  if (ini !== giliran) return; // ada render yang lebih baru
+  $("hasil").textContent = saldo.has(q) ? `Saldo alamat ini: ${saldo.get(q)} KR` :
+    kartu.length ? "" : q ? "Tidak ditemukan di blok yang sudah dibuat." : "Belum ada blok. Buat blok genesis.";
+  $("daftar").replaceChildren(...kartu.slice(0, 50));
+}
+
+jaringan.onmessage = ({data}) => antre(async () => {
+  if (data.halo) jaringan.postMessage({chain});
+  if (data.chain) await gantiRantai(data.chain);
+  for (const t of data.txs || (data.tx ? [data.tx] : [])) await terimaTx(t).catch(() => {});
+});
+$("genesis").onclick = () => antre(buatGenesis);
+$("tambah").onclick = () => antre(() => aturValidator("tambah"));
+$("hapus").onclick = () => antre(() => aturValidator("hapus"));
+$("kirim").onclick = () => antre(kirim);
+$("cari").oninput = jelajah;
+$("ekspor").onclick = ekspor;
+$("impor").onclick = () => antre(impor);
+
+antre(async () => {
+  await muatDompet();
+  await gantiRantai(JSON.parse(localStorage.getItem("chain-pos") || "[]"));
+  tampil();
+  sambung();
+  setInterval(() => antre(giliranSaya), 1000);
+});
+</script>
+</body>
+</html>
