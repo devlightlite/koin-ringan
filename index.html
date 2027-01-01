@@ -5,101 +5,99 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Koin Ringan (testnet)</title>
 <style>
-:root{color-scheme:light dark;--bg:#eef3f1;--fg:#14302b;--card:#fff;--line:#b9ccc6;--acc:#0b7a68}
-@media(prefers-color-scheme:dark){:root{--bg:#10201d;--fg:#e3f0ec;--card:#182d29;--line:#35524b;--acc:#4fd1b8}}
-body{font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:34rem;margin:auto;padding:1rem}
-select,input,button{font:inherit;padding:.6rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);width:100%;box-sizing:border-box;margin:.25rem 0}
-button{background:var(--acc);color:var(--bg);font-weight:600}
-code{display:block;word-break:break-all;font-size:.8rem}
-details{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.5rem .75rem;margin:.4rem 0}
-summary{cursor:pointer;font-weight:600}
-body.lebar{max-width:75rem}
-.alat{display:flex;gap:.5rem}
-.saldo{font-size:2.5rem;font-weight:700;margin:0}
+:root{color-scheme:light dark;--bg:#f3f5f8;--card:#fff;--fg:#111827;--mute:#64748b;--line:#e2e8f0;--acc:#2962ff;--up:#089981;--down:#f23645}
+@media(prefers-color-scheme:dark){:root{--bg:#0b0e14;--card:#131722;--fg:#e6e9ef;--mute:#8b93a7;--line:#262b38}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font:14px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);font-variant-numeric:tabular-nums}
+header{position:sticky;top:0;z-index:9;background:var(--card);border-bottom:1px solid var(--line);padding:.5rem 1rem;display:flex;gap:1rem;align-items:center;flex-wrap:wrap}
+header b{font-size:1.1rem}nav{display:flex;gap:.25rem}
+nav a{padding:.4rem .7rem;border-radius:6px;color:var(--mute);text-decoration:none;font-weight:600}
+nav a.aktif{background:var(--acc);color:#fff}
+main{max-width:80rem;margin:auto;padding:.75rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.9rem;margin-bottom:.75rem;min-width:0}
+h2{font-size:.95rem;margin:0 0 .6rem}
+.kolom{display:grid;gap:0 .75rem}
+@media(min-width:900px){.kolom{grid-template-columns:1fr 1fr}.kolom.dagang{grid-template-columns:minmax(0,1fr) 20rem}}
+select,input,button{font:inherit;width:100%;padding:.55rem .7rem;margin:.25rem 0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+button{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;cursor:pointer}
+button.beli{background:var(--up);border-color:var(--up)}button.jual{background:var(--down);border-color:var(--down)}
+button.tf{width:auto;background:none;border:0;color:var(--mute);padding:.25rem .6rem}button.tf.aktif{color:var(--acc);background:var(--bg)}
+.baris{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.baris>select{width:auto}
+.tabel{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;padding:.1rem .25rem;font-size:.8rem;cursor:default}
+.tabel span:not(:first-child){text-align:right}.tabel.naik span:first-child{color:var(--up)}.tabel.turun span:first-child{color:var(--down)}
+.tabel.milik{background:#2962ff22;cursor:pointer}.kepala,small{color:var(--mute)}
+.gulir{max-height:20rem;overflow:auto}
+code{display:block;word-break:break-all;font-size:.75rem;color:var(--mute);cursor:pointer}
+details{border:1px solid var(--line);border-radius:6px;padding:.4rem .6rem;margin:.4rem 0}summary{cursor:pointer;font-weight:600}
+.saldo{font-size:2.2rem;font-weight:700;margin:0}
+#status{position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);width:min(92%,30rem);background:var(--fg);color:var(--bg);padding:.7rem 1rem;border-radius:8px;margin:0;z-index:10;cursor:pointer}
+#status:empty{display:none}
 </style>
   <script src="./lightweight-charts.js"></script>
 </head>
 <body>
-<h1>Koin Ringan</h1>
-<p><a href="#">Node &amp; dompet</a> | <a href="#pasar">Pasar</a> | <a href="#chart">Chart pro</a></p>
-<div id="hChart" hidden>
-<div class="alat">
-<select id="csimbol" aria-label="Pasangan"></select>
-<select id="ctf" aria-label="Rentang waktu"><option value="60">1m</option><option value="300">5m</option><option value="900">15m</option><option value="3600">1j</option><option value="86400">1h</option></select>
-<select id="cdex" aria-label="Jenis DEX"><option value="">Semua DEX</option><option>AMM</option><option>Order book</option></select>
-</div>
-<p id="ringkas"></p>
-<div id="ohlc" style="font-size:.8rem;white-space:pre-wrap"></div>
-<div id="tv" style="height:65vh;min-height:320px"></div>
-<h2>Transaksi terbaru</h2>
-<div id="cdagang" style="font-size:.85rem;white-space:pre-wrap"></div>
-</div>
-<div id="hPasar" hidden>
-<h2>Pasar</h2>
-<select id="psimbol" aria-label="Token"></select>
-<p id="pinfo"></p>
-<button id="listob" hidden>Listing order book (fee 2000 KR)</button>
-<select id="pdex" aria-label="Jenis DEX"><option value="">Semua DEX</option><option>AMM</option><option>Order book</option></select>
-<div id="chart"></div>
-<h2>Order book</h2>
-<input id="pjml" type="number" min="1" placeholder="Jumlah token" aria-label="Jumlah token">
-<input id="pharga" type="number" min="0.0001" step="0.0001" placeholder="Harga KR per token" aria-label="Harga">
-<button id="obBeli">Pasang order beli</button>
-<button id="obJual">Pasang order jual</button>
-<div id="buku"></div>
-<h2>Riwayat trading</h2>
-<div id="riwayat" style="max-height:20rem;overflow:auto;font-size:.85rem"></div>
-</div>
-<div id="hNode">
-<p class="saldo" id="saldo">0</p>
-<p>Alamat saya</p><code id="alamat"></code>
-<button id="genesis" hidden>Buat blok genesis (jadi admin)</button>
-<h2>Validator</h2>
-<code id="validator" style="white-space:pre-wrap"></code>
-<div id="panelAdmin" hidden>
-<input id="alamatValidator" placeholder="Alamat validator" aria-label="Alamat validator">
-<button id="tambah">Tambah validator</button>
-<button id="hapus">Hapus validator</button>
-</div>
-<details>
-<summary>Cadangkan atau pulihkan dompet</summary>
+<header><b>Koin Ringan</b>
+<nav><a href="#">Dompet</a><a href="#trading">Trading</a><a href="#aset">Token</a><a href="#explorer">Explorer</a></nav>
+<small id="info"></small></header>
+<main>
+<div id="vDompet" class="kolom">
+<div><section><small>Saldo</small><p class="saldo" id="saldo">0</p><small>Alamat saya (ketuk untuk menyalin)</small><code id="alamat"></code>
+<button id="genesis" hidden>Buat blok genesis (jadi admin)</button></section>
+<section><h2>Kirim KR</h2>
+<input id="tujuan" placeholder="Alamat tujuan" aria-label="Alamat tujuan">
+<input id="jumlah" type="number" min="1" placeholder="Jumlah KR" aria-label="Jumlah KR">
+<label><small>Fee (KR)</small><input id="fee" type="number" min="1" value="1"></label>
+<button id="kirim">Kirim</button></section></div>
+<div><section><h2>Keamanan</h2><details><summary>Cadangkan atau pulihkan dompet</summary>
 <p>Siapa pun yang memegang kunci privat bisa mengambil koin Anda.</p>
 <button id="ekspor">Tampilkan kunci privat</button>
 <input id="kunciKeluar" readonly hidden aria-label="Kunci privat saya">
 <input id="kunciMasuk" type="password" placeholder="Tempel kunci privat" autocomplete="off">
-<button id="impor">Impor kunci</button>
-</details>
-
-<h2>Kirim koin</h2>
-<input id="tujuan" placeholder="Alamat tujuan">
-<input id="jumlah" type="number" min="1" placeholder="Jumlah">
-<input id="fee" type="number" min="1" value="1" aria-label="Fee transaksi" placeholder="Fee">
-<button id="kirim">Kirim</button>
-<p id="status" role="status"></p>
-<p id="info"></p>
-
-<h2>Token dan DEX</h2>
-<input id="simbol" placeholder="Simbol token, misalnya ABC" aria-label="Simbol token">
-<input id="jmlToken" type="number" min="1" placeholder="Jumlah (beli: isi jumlah KR)" aria-label="Jumlah">
-<button id="buat">Buat token (fee 1000 KR)</button>
-<input id="likuiditas" type="number" min="1" placeholder="KR untuk pool saat listing" aria-label="KR untuk pool">
-<button id="list">Listing di DEX (fee 2000 KR)</button>
-<button id="beli">Beli token dengan KR</button>
-<button id="jual">Jual token ke KR</button>
-<input id="keToken" placeholder="Alamat penerima token" aria-label="Alamat penerima token">
-<button id="kirimToken">Kirim token</button>
-<div id="pasar"></div>
-
-<h2>Top holder</h2>
-<p id="suplai"></p>
-<div id="holder" style="max-height:24rem;overflow:auto"></div>
-
-<h2>Block explorer</h2>
-<input id="cari" placeholder="Cari nomor blok, hash, ID transaksi, atau alamat">
-<p id="hasil"></p>
-<div id="daftar"></div>
-
+<button id="impor">Impor kunci</button></details></section>
+<section><h2>Validator</h2><code id="validator" style="white-space:pre-wrap"></code>
+<div id="panelAdmin" hidden><input id="alamatValidator" placeholder="Alamat validator" aria-label="Alamat validator">
+<button id="tambah">Tambah validator</button><button id="hapus" class="jual">Hapus validator</button></div></section></div>
 </div>
+
+<div id="vTrading" hidden>
+<section><div class="baris"><select id="psimbol" aria-label="Pasangan"></select>
+<select id="pdex" aria-label="Jenis DEX"><option value="">Semua DEX</option><option>AMM</option><option>Order book</option></select>
+<b id="harga" style="font-size:1.4rem"></b><small id="ringkas"></small></div><small id="pinfo"></small></section>
+<div class="kolom dagang">
+<div><section><div id="tfs"><button class="tf aktif" data-tf="60">1m</button><button class="tf" data-tf="300">5m</button><button class="tf" data-tf="900">15m</button><button class="tf" data-tf="3600">1j</button><button class="tf" data-tf="86400">1h</button></div>
+<small id="ohlc"></small><div id="tv" style="height:55vh;min-height:320px"></div></section>
+<section><h2>Riwayat trading</h2><div class="tabel kepala"><span>Harga (KR)</span><span>Jumlah</span><span>Waktu, DEX</span></div><div id="riwayat" class="gulir"></div></section></div>
+<div><section><h2>Order book</h2><button id="listob" hidden>Listing order book (2000 KR)</button>
+<div class="tabel kepala"><span>Harga</span><span>Jumlah</span><span>Total KR</span></div><div id="buku"></div>
+<input id="pharga" type="number" min="0.0001" step="0.0001" placeholder="Harga KR per token" aria-label="Harga">
+<input id="pjml" type="number" min="1" placeholder="Jumlah token" aria-label="Jumlah token">
+<small id="total"></small>
+<div class="baris" style="flex-wrap:nowrap"><button id="obBeli" class="beli">Order beli</button><button id="obJual" class="jual">Order jual</button></div></section>
+<section><h2>Tukar cepat (AMM)</h2>
+<input id="swapJml" type="number" min="1" placeholder="Beli: jumlah KR. Jual: jumlah token" aria-label="Jumlah tukar">
+<small id="kira"></small>
+<div class="baris" style="flex-wrap:nowrap"><button id="beli" class="beli">Beli</button><button id="jual" class="jual">Jual</button></div></section></div>
+</div></div>
+
+<div id="vAset" class="kolom" hidden>
+<div><section><h2>Buat, listing, dan kirim token</h2>
+<input id="simbol" placeholder="Simbol, misalnya ABC" aria-label="Simbol token">
+<input id="jmlToken" type="number" min="1" placeholder="Jumlah token" aria-label="Jumlah token">
+<button id="buat">Buat token (1000 KR)</button>
+<input id="likuiditas" type="number" min="1" placeholder="KR untuk pool AMM" aria-label="KR untuk pool">
+<button id="list">Listing AMM (2000 KR)</button>
+<input id="keToken" placeholder="Alamat penerima token" aria-label="Alamat penerima token">
+<button id="kirimToken">Kirim token</button></section>
+<section><h2>Daftar token</h2><div id="pasar"></div></section></div>
+<div><section><h2>Top holder</h2><small id="suplai"></small><div id="holder" class="gulir"></div></section></div>
+</div>
+
+<div id="vExplorer" hidden><section><h2>Block explorer</h2>
+<input id="cari" placeholder="Cari nomor blok, hash, ID transaksi, atau alamat" aria-label="Cari">
+<p id="hasil"></p><div id="daftar"></div></section></div>
+</main>
+<p id="status" role="status"></p>
+
 <script type="module">
 import {joinRoom} from "./trystero.js";
 const ADMIN = "23c2712030470157a0782b89cecd59d43e79473f22f2e50057f037a9a252878d";              // isi alamat admin sebelum dipublikasikan
@@ -213,7 +211,9 @@ async function kirim() {
 }
 
 async function aksiToken(jenis) {
-  const simbol = $("simbol").value.trim().toUpperCase(), jumlah = Number($("jmlToken").value);
+  const tukar = jenis === "beli" || jenis === "jual";
+  const simbol = tukar ? $("psimbol").value : $("simbol").value.trim().toUpperCase();
+  const jumlah = Number($(tukar ? "swapJml" : "jmlToken").value);
   if (jenis === "buat") return bayar([], {jenis, simbol, jumlah}, BIAYA_TOKEN);
   if (jenis === "kirim")
     return bayar([], {jenis, simbol, jumlah, ke: $("keToken").value.trim().toLowerCase()}, FEE_MIN);
@@ -310,55 +310,6 @@ async function aksiPasar(jenis, idOrder) {
 const baris = (teks, klik) => Object.assign(document.createElement("div"), {textContent: teks, onclick: klik || null});
 const fmt = h => h.toLocaleString("id-ID", {maximumFractionDigits: 4});
 
-function halamanPasar() {
-  const pilih = $("psimbol"), lama = pilih.value, daftar = [...status.token.keys()];
-  pilih.replaceChildren(...daftar.map(x => Object.assign(document.createElement("option"), {value: x, textContent: x})));
-  const simbol = pilih.value = daftar.includes(lama) ? lama : daftar[0] || "";
-  $("listob").hidden = !simbol || status.ob.has(simbol) || status.token.get(simbol).pembuat !== alamat;
-  $("pinfo").textContent = !simbol ? "Belum ada token." :
-    `Saldo Anda: ${saldoToken(status, simbol, alamat)} ${simbol}. ` +
-    (status.ob.has(simbol) ? "Order book aktif." : "Belum listing di order book.");
-
-  const order = [...status.order.values()].filter(o => o.simbol === simbol);
-  const sisi = x => order.filter(o => o.sisi === x).sort((a, b) => x === "beli" ? b.harga - a.harga : a.harga - b.harga);
-  const tulis = o => baris(`${o.sisi.toUpperCase()} ${o.sisa} @ ${fmt(o.harga / S)}` +
-    (o.pemilik === alamat ? " (milik Anda, ketuk untuk batal)" : ""),
-    o.pemilik === alamat ? () => antre(() => aksiPasar("batal", o.id)) : () => $("pharga").value = o.harga / S);
-  $("buku").replaceChildren(baris("Penawaran jual (termurah di atas)"), ...sisi("jual").slice(0, 20).map(tulis),
-    baris("Penawaran beli (tertinggi di atas)"), ...sisi("beli").slice(0, 20).map(tulis));
-
-  const dex = $("pdex").value;
-  const t = status.trades.filter(x => x.simbol === simbol && (!dex || x.dex === dex));
-  $("riwayat").replaceChildren(...t.slice(-100).reverse().map(x => baris(
-    `${new Date(x.waktu).toLocaleString("id-ID")} | ${x.dex} | ${x.sisi.toUpperCase()} ${x.jumlah} @ ${fmt(x.kr / x.jumlah)} = ${x.kr} KR`)));
-  gambar(t.slice(-100));
-}
-
-// garis = harga tiap transaksi, batang = volume token
-function gambar(t) {
-  if (!t.length) return $("chart").textContent = "Belum ada transaksi.";
-  const harga = t.map(x => x.kr / x.jumlah), min = Math.min(...harga), max = Math.max(...harga);
-  const vmax = Math.max(...t.map(x => x.jumlah));
-  const X = i => 10 + (t.length === 1 ? 150 : i * 300 / (t.length - 1));
-  const Y = h => max === min ? 70 : 120 - (h - min) / (max - min) * 100;
-  $("chart").innerHTML = `<svg viewBox="0 0 320 180" width="100%" role="img" aria-label="Chart harga dan volume">
-    <polyline fill="none" stroke="var(--acc)" stroke-width="2" points="${harga.map((h, i) => X(i) + "," + Y(h)).join(" ")}"/>
-    ${t.map((x, i) => `<circle cx="${X(i)}" cy="${Y(harga[i])}" r="2.5" fill="var(--acc)"/>
-      <rect x="${X(i) - 1}" y="${175 - x.jumlah / vmax * 40}" width="2" height="${x.jumlah / vmax * 40}" fill="var(--line)"/>`).join("")}
-    <text x="4" y="12" fill="currentColor" font-size="10">Tertinggi ${fmt(max)}</text>
-    <text x="4" y="132" fill="currentColor" font-size="10">Terendah ${fmt(min)}</text></svg>`;
-}
-
-function gantiHalaman() {
-  const pasarAktif = location.hash === "#pasar";
-  $("hPasar").hidden = !pasarAktif;
-  const chartAktif = location.hash === "#chart";
-  $("hChart").hidden = !chartAktif;
-  $("hNode").hidden = pasarAktif || chartAktif;
-  document.body.classList.toggle("lebar", chartAktif);
-  if (chartAktif) halamanChart();
-}
-
 // ---------- Halaman chart ----------
 let grafik, seriC, seriV, seriMA, kunciChart = "", lilin = [];
 function buatGrafik() {
@@ -396,13 +347,11 @@ function buatLilin(trades, detik) {
 }
 
 function halamanChart() {
-  const pilih = $("csimbol"), lama = pilih.value, daftar = [...status.token.keys()];
-  pilih.replaceChildren(...daftar.map(x => Object.assign(document.createElement("option"), {value: x, textContent: x + "/KR"})));
-  const simbol = pilih.value = daftar.includes(lama) ? lama : daftar[0] || "";
-  if (location.hash !== "#chart") return;
+  const simbol = $("psimbol").value;
+  if (location.hash !== "#trading") return;
   if (!window.LightweightCharts) return $("ohlc").textContent = "File lightweight-charts.js tidak termuat.";
   if (!grafik) buatGrafik();
-  const dex = $("cdex").value, detik = Number($("ctf").value);
+  const dex = $("pdex").value, detik = rentang;
   const t = status.trades.filter(x => x.simbol === simbol && (!dex || x.dex === dex));
   lilin = buatLilin(t, detik);
   seriC.setData(lilin);
@@ -416,14 +365,57 @@ function halamanChart() {
   // ringkasan 24 jam
   const hari = t.filter(x => x.waktu > Date.now() - 86400000), akhir = t.at(-1);
   const h = hari.map(x => x.kr / x.jumlah);
-  $("ringkas").textContent = !akhir ? "" :
-    `Terakhir ${fmt(akhir.kr / akhir.jumlah)} KR` + (hari.length ?
+  $("harga").textContent = akhir ? fmt(akhir.kr / akhir.jumlah) : "-";
+  $("ringkas").textContent = !akhir ? "" : (hari.length ?
       ` | 24j: ${((h.at(-1) / h[0] - 1) * 100).toFixed(2)}% | tertinggi ${fmt(Math.max(...h))} | terendah ${fmt(Math.min(...h))} | volume ${fmt(hari.reduce((n, x) => n + x.kr, 0))} KR` : " | tidak ada transaksi 24 jam");
-  $("cdagang").replaceChildren(...t.slice(-30).reverse().map(x => {
-    const d = baris(`${new Date(x.waktu).toLocaleTimeString("id-ID")}  ${x.sisi.toUpperCase()}  ${x.jumlah} @ ${fmt(x.kr / x.jumlah)}  (${x.dex})`);
-    d.style.color = x.sisi === "beli" ? "#26a69a" : "#ef5350";
+  $("riwayat").replaceChildren(...t.slice(-100).reverse().map(x => deret(x.sisi === "beli" ? "naik" : "turun",
+    fmt(x.kr / x.jumlah), x.jumlah, new Date(x.waktu).toLocaleTimeString("id-ID") + " " + x.dex)));
+}
+
+let rentang = 60;
+const deret = (kelas, ...isi) => {
+  const d = Object.assign(document.createElement("div"), {className: "tabel " + kelas});
+  d.append(...isi.map(x => Object.assign(document.createElement("span"), {textContent: x})));
+  return d;
+};
+
+function halamanPasar() {
+  const pilih = $("psimbol"), lama = pilih.value, daftar = [...status.token.keys()];
+  pilih.replaceChildren(...daftar.map(x => Object.assign(document.createElement("option"), {value: x, textContent: x + " / KR"})));
+  const simbol = pilih.value = daftar.includes(lama) ? lama : daftar[0] || "";
+  $("listob").hidden = !simbol || status.ob.has(simbol) || status.token.get(simbol).pembuat !== alamat;
+  $("pinfo").textContent = !simbol ? "Belum ada token. Buat di menu Token." :
+    `Saldo: ${saldoDari(status, alamat)} KR dan ${saldoToken(status, simbol, alamat)} ${simbol}. ` +
+    (status.ob.has(simbol) ? "" : "Order book belum listing. ") + (status.pool.has(simbol) ? "" : "AMM belum listing.");
+
+  const order = [...status.order.values()].filter(o => o.simbol === simbol);
+  const sisi = x => order.filter(o => o.sisi === x).sort((a, b) => x === "beli" ? b.harga - a.harga : a.harga - b.harga).slice(0, 10);
+  const tulis = o => {
+    const milik = o.pemilik === alamat;
+    const d = deret((o.sisi === "beli" ? "naik" : "turun") + (milik ? " milik" : ""),
+      fmt(o.harga / S), o.sisa, milik ? "Batalkan" : fmt(nilaiBeli(o.sisa, o.harga)));
+    d.onclick = () => milik ? antre(() => aksiPasar("batal", o.id)) : ($("pharga").value = o.harga / S, hitung());
     return d;
-  }));
+  };
+  const tengah = document.createElement("hr");
+  $("buku").replaceChildren(...sisi("jual").reverse().map(tulis), tengah, ...sisi("beli").map(tulis));
+  hitung();
+}
+
+function hitung() {
+  const q = Number($("pjml").value), h = Math.round(Number($("pharga").value) * S);
+  $("total").textContent = bulat(q) && bulat(h) ? `Total ${fmt(nilaiBeli(q, h))} KR, fee 1 KR` : "";
+  const n = Number($("swapJml").value), simbol = $("psimbol").value, p = status.pool.get(simbol);
+  $("kira").textContent = p && bulat(n) ?
+    `Perkiraan: beli dapat ${hasilTukar(n, p.kr, p.token)} ${simbol}, jual dapat ${hasilTukar(n, p.token, p.kr)} KR` : "";
+}
+
+function gantiHalaman() {
+  const peta = {"#trading": "vTrading", "#aset": "vAset", "#explorer": "vExplorer"};
+  const aktif = peta[location.hash] || "vDompet";
+  for (const v of ["vDompet", "vTrading", "vAset", "vExplorer"]) $(v).hidden = v !== aktif;
+  for (const a of document.querySelectorAll("nav a")) a.classList.toggle("aktif", (peta[a.hash] || "vDompet") === aktif);
+  if (aktif === "vTrading") halamanChart();
 }
 
 // ---------- Aturan konsensus ----------
@@ -741,8 +733,15 @@ $("cari").oninput = jelajah;
 $("listob").onclick = () => antre(() => aksiPasar("listob"));
 $("obBeli").onclick = () => antre(() => aksiPasar("beli"));
 $("obJual").onclick = () => antre(() => aksiPasar("jual"));
-$("psimbol").onchange = $("pdex").onchange = halamanPasar;
-$("csimbol").onchange = $("ctf").onchange = $("cdex").onchange = halamanChart;
+$("psimbol").onchange = $("pdex").onchange = () => { halamanPasar(); halamanChart(); };
+$("pjml").oninput = $("pharga").oninput = $("swapJml").oninput = hitung;
+for (const b of document.querySelectorAll(".tf")) b.onclick = () => {
+  rentang = Number(b.dataset.tf);
+  for (const x of document.querySelectorAll(".tf")) x.classList.toggle("aktif", x === b);
+  halamanChart();
+};
+$("status").onclick = () => $("status").textContent = "";
+$("alamat").onclick = () => navigator.clipboard?.writeText(alamat).then(() => $("status").textContent = "Alamat disalin.");
 onhashchange = gantiHalaman;
 gantiHalaman();
 $("ekspor").onclick = ekspor;
