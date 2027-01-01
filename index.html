@@ -40,9 +40,14 @@ summary{cursor:pointer;font-weight:600}
 <h2>Kirim koin</h2>
 <input id="tujuan" placeholder="Alamat tujuan">
 <input id="jumlah" type="number" min="1" placeholder="Jumlah">
+<input id="fee" type="number" min="1" value="1" aria-label="Fee transaksi" placeholder="Fee">
 <button id="kirim">Kirim</button>
 <p id="status" role="status"></p>
 <p id="info"></p>
+
+<h2>Top holder</h2>
+<p id="suplai"></p>
+<div id="holder" style="max-height:24rem;overflow:auto"></div>
 
 <h2>Block explorer</h2>
 <input id="cari" placeholder="Cari nomor blok, hash, ID transaksi, atau alamat">
@@ -53,6 +58,7 @@ summary{cursor:pointer;font-weight:600}
 import {joinRoom} from "./trystero.js";
 const ADMIN = "92667cbc59cff795d35c0eff5fa6fe582bd6514ac1779c832a22b02d0e07f49a";              // isi alamat admin sebelum dipublikasikan
 const SLOT = 5000, MODAL = 1000000, HADIAH = 1, FINAL = 10;
+const MAKS = 21000000, FEE_MIN = 1; // suplai maksimal dan fee minimum
 const GENESIS = {hash: "0".repeat(64), time: 0};
 const $ = id => document.getElementById(id);
 const enc = new TextEncoder();
@@ -75,7 +81,7 @@ async function cekTtd(pub, sig, pesan) {
 const tandaTangan = async pesan => hex(await crypto.subtle.sign("Ed25519", kunci, enc.encode(pesan)));
 
 // ---------- Aturan konsensus ----------
-const kosong = () => ({utxo: new Map(), validator: new Set(), admin: null, seq: 0, genesis: null});
+const kosong = () => ({utxo: new Map(), validator: new Set(), admin: null, seq: 0, genesis: null, suplai: 0});
 const salin = s => ({...s, utxo: new Map(s.utxo), validator: new Set(s.validator)});
 const saldoDari = (s, a) => [...s.utxo.values()].reduce((n, k) => k.to === a ? n + k.amt : n, 0);
 
@@ -109,7 +115,7 @@ async function terapkanTx(t, s) {
     s.utxo.delete(i.id);
   }
   const keluar = cekOutput(t);
-  if (keluar > masuk) throw Error("saldo kurang");
+  if (masuk - keluar < FEE_MIN) throw Error("saldo atau fee kurang");
   t.outs.forEach((o, n) => s.utxo.set(id + ":" + n, o));
   return masuk - keluar;
 }
@@ -138,7 +144,8 @@ async function terapkanBlok(b, sebelum, s) {
     for (const t of lain) biaya += await terapkanTx(t, s);
   }
   if (coinbase.admin || coinbase.ins.length || coinbase.height !== tinggi ||
-      cekOutput(coinbase) > (tinggi === 1 ? MODAL : HADIAH + biaya)) throw Error("hadiah tidak sah");
+      cekOutput(coinbase) > (tinggi === 1 ? MODAL : Math.min(HADIAH, MAKS - s.suplai) + biaya)) throw Error("hadiah tidak sah");
+  s.suplai += Math.max(0, cekOutput(coinbase) - biaya); // hanya koin baru yang dihitung
   const id = await txid(coinbase);
   coinbase.outs.forEach((o, n) => s.utxo.set(id + ":" + n, o));
 }
@@ -157,7 +164,7 @@ let ruang, aksi;
 const jaringan = {postMessage: (p, target) =>
   aksi?.send(p, target ? {target} : undefined)?.catch(() => {})};
 function sambung() {
-  ruang = joinRoom({appId: "koin-ringan-pos-v1"}, "testnet-" + (ADMIN || "terbuka"));
+  ruang = joinRoom({appId: "koin-ringan-pos-v2"}, "testnet-" + (ADMIN || "terbuka"));
   aksi = ruang.makeAction("data");
   aksi.onMessage(data => jaringan.onmessage({data}));
   ruang.onPeerJoin(({peerId}) => { // beri peserta baru salinan rantai
@@ -186,15 +193,15 @@ async function muatDompet() {
 
 async function gantiRantai(baru) {
   if (!Array.isArray(baru) || baru.length <= chain.length) return;
-  const pin = localStorage.getItem("genesis-pos");
+  const pin = localStorage.getItem("genesis-pos-v2");
   if (pin && baru[0].hash !== pin) throw Error("genesis berbeda");
   let sama = 0;
   while (sama < chain.length && chain[sama].hash === baru[sama].hash) sama++;
   if (chain.length - sama > FINAL) throw Error("mencoba mengubah blok yang sudah final");
   status = await validasiRantai(baru);
   chain = baru;
-  localStorage.setItem("genesis-pos", chain[0].hash);
-  localStorage.setItem("chain-pos", JSON.stringify(chain));
+  localStorage.setItem("genesis-pos-v2", chain[0].hash);
+  localStorage.setItem("chain-pos-v2", JSON.stringify(chain));
   const sisa = [], coba = salin(status);
   for (const t of mempool) try { await terapkanTx(t, coba); sisa.push(t); } catch {}
   mempool = sisa;
@@ -238,20 +245,23 @@ async function giliranSaya() {
   const coba = salin(status), pilih = mempool.slice(0, 100);
   let biaya = 0;
   for (const t of pilih) biaya += await terapkanTx(t, coba);
-  await buatBlok(waktu, [{ins: [], outs: [{to: alamat, amt: HADIAH + biaya}], height: chain.length + 1}, ...pilih]);
+  const upah = Math.min(HADIAH, MAKS - status.suplai) + biaya;
+  await buatBlok(waktu, [{ins: [], outs: upah ? [{to: alamat, amt: upah}] : [], height: chain.length + 1}, ...pilih]);
 }
 
 async function kirim() {
-  const tujuan = $("tujuan").value.trim().toLowerCase(), jumlah = Number($("jumlah").value);
+  const tujuan = $("tujuan").value.trim().toLowerCase(), jumlah = Number($("jumlah").value), fee = Number($("fee").value);
+  if (!Number.isSafeInteger(jumlah) || jumlah <= 0 || !Number.isSafeInteger(fee) || fee < FEE_MIN)
+    throw Error("jumlah atau fee tidak sah (bilangan bulat, fee minimal " + FEE_MIN + ")");
   const terpakai = new Set(mempool.flatMap(t => t.ins.map(i => i.id)));
   const ins = []; let total = 0;
   for (const [id, k] of status.utxo) {
-    if (total >= jumlah) break;
+    if (total >= jumlah + fee) break;
     if (k.to === alamat && !terpakai.has(id)) { ins.push({id}); total += k.amt; }
   }
-  if (total < jumlah) throw Error("saldo tersedia tidak cukup");
+  if (total < jumlah + fee) throw Error("saldo tersedia tidak cukup");
   const t = {ins, outs: [{to: tujuan, amt: jumlah}]};
-  if (total > jumlah) t.outs.push({to: alamat, amt: total - jumlah});
+  if (total > jumlah + fee) t.outs.push({to: alamat, amt: total - jumlah - fee});
   const id = await txid(t);
   for (const i of t.ins) i.sig = await tandaTangan(id);
   await terimaTx(t);
@@ -277,7 +287,26 @@ function tampil() {
   $("validator").textContent = [...status.validator].join("\n");
   $("info").textContent = `Peserta lain: ${ruang ? Object.keys(ruang.getPeers()).length : 0}, blok: ${chain.length}, menunggu: ${mempool.length}, ` +
     (status.validator.has(alamat) ? "Anda validator" : "Anda bukan validator");
+  holder();
   jelajah();
+}
+
+function holder() {
+  const saldo = new Map();
+  for (const k of status.utxo.values()) saldo.set(k.to, (saldo.get(k.to) || 0) + k.amt);
+  const urut = [...saldo].sort((a, b) => b[1] - a[1]);
+  const beredar = urut.reduce((n, d) => n + d[1], 0);
+  const angka = n => n.toLocaleString("id-ID");
+  $("suplai").textContent = `Beredar: ${angka(beredar)} KR, maksimal: ${angka(MAKS)} KR, pemilik: ${urut.length} wallet`;
+  $("holder").replaceChildren(...urut.map(([a, n], i) => {
+    const d = document.createElement("div");
+    const tanda = (a === status.admin ? ", admin" : "") + (status.validator.has(a) ? ", validator" : "") + (a === alamat ? ", Anda" : "");
+    const kode = Object.assign(document.createElement("code"), {textContent: a,
+      onclick: () => { $("cari").value = a; jelajah(); }});
+    d.append(Object.assign(document.createElement("div"),
+      {textContent: `#${i + 1}: ${angka(n)} KR (${(n / beredar * 100).toFixed(2)}%)${tanda}`}), kode);
+    return d;
+  }));
 }
 
 // ---------- Ekspor / impor kunci ----------
@@ -368,7 +397,7 @@ $("impor").onclick = () => antre(impor);
 
 antre(async () => {
   await muatDompet();
-  await gantiRantai(JSON.parse(localStorage.getItem("chain-pos") || "[]"));
+  await gantiRantai(JSON.parse(localStorage.getItem("chain-pos-v2") || "[]"));
   tampil();
   sambung();
   setInterval(() => antre(giliranSaya), 1000);
