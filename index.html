@@ -13,12 +13,27 @@ button{background:var(--acc);color:var(--bg);font-weight:600}
 code{display:block;word-break:break-all;font-size:.8rem}
 details{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.5rem .75rem;margin:.4rem 0}
 summary{cursor:pointer;font-weight:600}
+body.lebar{max-width:75rem}
+.alat{display:flex;gap:.5rem}
 .saldo{font-size:2.5rem;font-weight:700;margin:0}
 </style>
+  <script src="./lightweight-charts.js"></script>
 </head>
 <body>
 <h1>Koin Ringan</h1>
-<p><a href="#">Node &amp; dompet</a> | <a href="#pasar">Pasar &amp; chart</a></p>
+<p><a href="#">Node &amp; dompet</a> | <a href="#pasar">Pasar</a> | <a href="#chart">Chart pro</a></p>
+<div id="hChart" hidden>
+<div class="alat">
+<select id="csimbol" aria-label="Pasangan"></select>
+<select id="ctf" aria-label="Rentang waktu"><option value="60">1m</option><option value="300">5m</option><option value="900">15m</option><option value="3600">1j</option><option value="86400">1h</option></select>
+<select id="cdex" aria-label="Jenis DEX"><option value="">Semua DEX</option><option>AMM</option><option>Order book</option></select>
+</div>
+<p id="ringkas"></p>
+<div id="ohlc" style="font-size:.8rem;white-space:pre-wrap"></div>
+<div id="tv" style="height:65vh;min-height:320px"></div>
+<h2>Transaksi terbaru</h2>
+<div id="cdagang" style="font-size:.85rem;white-space:pre-wrap"></div>
+</div>
 <div id="hPasar" hidden>
 <h2>Pasar</h2>
 <select id="psimbol" aria-label="Token"></select>
@@ -337,7 +352,78 @@ function gambar(t) {
 function gantiHalaman() {
   const pasarAktif = location.hash === "#pasar";
   $("hPasar").hidden = !pasarAktif;
-  $("hNode").hidden = pasarAktif;
+  const chartAktif = location.hash === "#chart";
+  $("hChart").hidden = !chartAktif;
+  $("hNode").hidden = pasarAktif || chartAktif;
+  document.body.classList.toggle("lebar", chartAktif);
+  if (chartAktif) halamanChart();
+}
+
+// ---------- Halaman chart ----------
+let grafik, seriC, seriV, seriMA, kunciChart = "", lilin = [];
+function buatGrafik() {
+  const L = window.LightweightCharts, warna = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  grafik = L.createChart($("tv"), {autoSize: true,
+    layout: {background: {color: warna("--card")}, textColor: warna("--fg")},
+    grid: {vertLines: {color: "#8883"}, horzLines: {color: "#8883"}},
+    crosshair: {mode: L.CrosshairMode.Normal}, timeScale: {timeVisible: true, secondsVisible: false}});
+  const harga = {type: "price", precision: 4, minMove: 0.0001};
+  seriC = grafik.addSeries(L.CandlestickSeries, {priceFormat: harga, upColor: "#26a69a", downColor: "#ef5350",
+    borderVisible: false, wickUpColor: "#26a69a", wickDownColor: "#ef5350"});
+  seriC.priceScale().applyOptions({scaleMargins: {top: 0.08, bottom: 0.25}});
+  seriV = grafik.addSeries(L.HistogramSeries, {priceScaleId: "vol", priceFormat: {type: "volume"}});
+  grafik.priceScale("vol").applyOptions({scaleMargins: {top: 0.8, bottom: 0}});
+  seriMA = grafik.addSeries(L.LineSeries, {priceFormat: harga, color: "#f5a623", lineWidth: 1});
+  grafik.subscribeCrosshairMove(p => legenda(lilin.find(c => c.time === p.time)));
+}
+
+function legenda(c = lilin.at(-1)) {
+  $("ohlc").textContent = c ?
+    `O ${fmt(c.open)}  H ${fmt(c.high)}  L ${fmt(c.low)}  C ${fmt(c.close)}  Vol ${fmt(c.value)}  (garis oranye: MA 20)` :
+    "Belum ada transaksi.";
+}
+
+// gabungkan transaksi menjadi candle per rentang waktu
+function buatLilin(trades, detik) {
+  const hasil = [], geser = new Date().getTimezoneOffset() * 60;
+  for (const x of trades) {
+    const time = Math.floor((x.waktu / 1000 - geser) / detik) * detik, p = x.kr / x.jumlah;
+    let c = hasil.at(-1);
+    if (!c || c.time !== time) hasil.push(c = {time, open: p, high: p, low: p, close: p, value: 0});
+    c.high = Math.max(c.high, p); c.low = Math.min(c.low, p); c.close = p; c.value += x.jumlah;
+  }
+  return hasil;
+}
+
+function halamanChart() {
+  const pilih = $("csimbol"), lama = pilih.value, daftar = [...status.token.keys()];
+  pilih.replaceChildren(...daftar.map(x => Object.assign(document.createElement("option"), {value: x, textContent: x + "/KR"})));
+  const simbol = pilih.value = daftar.includes(lama) ? lama : daftar[0] || "";
+  if (location.hash !== "#chart") return;
+  if (!window.LightweightCharts) return $("ohlc").textContent = "File lightweight-charts.js tidak termuat.";
+  if (!grafik) buatGrafik();
+  const dex = $("cdex").value, detik = Number($("ctf").value);
+  const t = status.trades.filter(x => x.simbol === simbol && (!dex || x.dex === dex));
+  lilin = buatLilin(t, detik);
+  seriC.setData(lilin);
+  seriV.setData(lilin.map(c => ({time: c.time, value: c.value, color: c.close >= c.open ? "#26a69a66" : "#ef535066"})));
+  seriMA.setData(lilin.slice(19).map((c, i) => ({time: c.time,
+    value: lilin.slice(i, i + 20).reduce((n, d) => n + d.close, 0) / 20})));
+  const k = simbol + dex + detik;
+  if (k !== kunciChart) { grafik.timeScale().fitContent(); kunciChart = k; }
+  legenda();
+
+  // ringkasan 24 jam
+  const hari = t.filter(x => x.waktu > Date.now() - 86400000), akhir = t.at(-1);
+  const h = hari.map(x => x.kr / x.jumlah);
+  $("ringkas").textContent = !akhir ? "" :
+    `Terakhir ${fmt(akhir.kr / akhir.jumlah)} KR` + (hari.length ?
+      ` | 24j: ${((h.at(-1) / h[0] - 1) * 100).toFixed(2)}% | tertinggi ${fmt(Math.max(...h))} | terendah ${fmt(Math.min(...h))} | volume ${fmt(hari.reduce((n, x) => n + x.kr, 0))} KR` : " | tidak ada transaksi 24 jam");
+  $("cdagang").replaceChildren(...t.slice(-30).reverse().map(x => {
+    const d = baris(`${new Date(x.waktu).toLocaleTimeString("id-ID")}  ${x.sisi.toUpperCase()}  ${x.jumlah} @ ${fmt(x.kr / x.jumlah)}  (${x.dex})`);
+    d.style.color = x.sisi === "beli" ? "#26a69a" : "#ef5350";
+    return d;
+  }));
 }
 
 // ---------- Aturan konsensus ----------
@@ -541,6 +627,7 @@ function tampil() {
   holder();
   pasar();
   halamanPasar();
+  halamanChart();
   jelajah();
 }
 
@@ -655,6 +742,7 @@ $("listob").onclick = () => antre(() => aksiPasar("listob"));
 $("obBeli").onclick = () => antre(() => aksiPasar("beli"));
 $("obJual").onclick = () => antre(() => aksiPasar("jual"));
 $("psimbol").onchange = $("pdex").onchange = halamanPasar;
+$("csimbol").onchange = $("ctf").onchange = $("cdex").onchange = halamanChart;
 onhashchange = gantiHalaman;
 gantiHalaman();
 $("ekspor").onclick = ekspor;
